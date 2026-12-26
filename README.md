@@ -14,6 +14,12 @@ curl -fsSL https://raw.githubusercontent.com/NobabPanel/installer/main/install.s
 irm https://raw.githubusercontent.com/NobabPanel/installer/main/install.ps1 | iex
 ```
 
+## Update (Linux)
+
+```bash
+sudo php /opt/nobabpanel/update.php
+```
+
 ## Uninstall (Linux)
 
 ```bash
