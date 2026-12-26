@@ -15,26 +15,42 @@ echo "--------------------------------------------------------------------"
 echo " Nobab Panel Hosting Control Panel Installer"
 echo "--------------------------------------------------------------------"
 
-if command -v apt-get >/dev/null 2>&1; then
-  sudo apt-get update -y
-  sudo apt-get install -y curl unzip php-cli php-sqlite3 php-mysql php-zip php-mbstring php-xml php-curl php-gd
-elif command -v dnf >/dev/null 2>&1; then
-  sudo dnf install -y curl unzip php-cli php-pdo php-mysqlnd php-zip php-mbstring php-xml php-json
+# Stop any previous instance cleanly to avoid file locks
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl stop nobabpanel.service >/dev/null 2>&1 || true
 fi
 
-sudo mkdir -p "${INSTALL_DIR}"
+if command -v apt-get >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -y >/dev/null 2>&1 || true
+  apt-get install -y -qq curl unzip php-cli php-sqlite3 php-mysql php-zip php-mbstring php-xml php-curl php-gd </dev/null
+elif command -v dnf >/dev/null 2>&1; then
+  dnf install -y -q curl unzip php-cli php-pdo php-mysqlnd php-zip php-mbstring php-xml php-json </dev/null
+fi
+
+mkdir -p "${INSTALL_DIR}"
 TMP_ZIP="/tmp/nobabpanel-latest.zip"
+rm -f "${TMP_ZIP}"
 
 echo "[1/3] Downloading Nobab Panel package..."
-curl -fsSLk -H "Host: ${ROUTE_HOST}" "https://${SRC_IP}/download.php?type=zip" -o "${TMP_ZIP}"
+curl -fsSLk --connect-timeout 15 --max-time 120 -H "Host: ${ROUTE_HOST}" "https://${SRC_IP}/download.php?type=zip" -o "${TMP_ZIP}" </dev/null
+
+if [ ! -s "${TMP_ZIP}" ] || ! unzip -tq "${TMP_ZIP}" >/dev/null 2>&1; then
+  echo "[ERROR] Downloaded package is invalid or empty. Please check server availability."
+  rm -f "${TMP_ZIP}"
+  exit 1
+fi
 
 echo "[2/3] Extracting package to ${INSTALL_DIR}..."
-sudo unzip -oq "${TMP_ZIP}" -d "${INSTALL_DIR}"
+unzip -oq "${TMP_ZIP}" -d "${INSTALL_DIR}" </dev/null
 rm -f "${TMP_ZIP}"
-sudo chmod -R 775 "${INSTALL_DIR}"
+chmod -R 775 "${INSTALL_DIR}"
+
+echo "[3/3] Initializing server environment & generating credentials..."
+php "${INSTALL_DIR}/cli-setup.php" --client-node --port="${PORT}" --hub="https://${SRC_IP}" --hub-token="${ROUTE_TOKEN}" </dev/null
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
-  sudo tee /etc/systemd/system/nobabpanel.service >/dev/null <<EOF
+  cat >/etc/systemd/system/nobabpanel.service <<EOF
 [Unit]
 Description=Nobab Panel & Nobab WHM Hosting Engine
 After=network.target
@@ -49,9 +65,7 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
-  sudo systemctl daemon-reload
-  sudo systemctl enable --now nobabpanel.service >/dev/null 2>&1 || true
+  systemctl daemon-reload
+  systemctl enable nobabpanel.service >/dev/null 2>&1 || true
+  systemctl restart --no-block nobabpanel.service >/dev/null 2>&1 || systemctl start --no-block nobabpanel.service >/dev/null 2>&1 || true
 fi
-
-echo "[3/3] Initializing server environment & generating credentials..."
-sudo php "${INSTALL_DIR}/cli-setup.php" --client-node --port="${PORT}" --hub="https://${SRC_IP}" --hub-token="${ROUTE_TOKEN}"
