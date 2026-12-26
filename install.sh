@@ -208,14 +208,11 @@ WantedBy=multi-user.target
 EOF
   fi
 
-  # 4. Configure Caddy (Modern Caddyfile — auto HTTPS is enabled by default)
+  # 4. Configure Caddy (clean default block; Nobab Panel auto-syncs every real domain for Free Let's Encrypt SSL)
   CADDY_OK=0
   if command -v caddy >/dev/null 2>&1; then
     cat >/etc/caddy/Caddyfile <<EOF
-http://, https:// {
-    tls {
-        on_demand
-    }
+:80 {
     reverse_proxy 127.0.0.1:${WEB_PORT}
 }
 EOF
