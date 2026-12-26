@@ -62,8 +62,66 @@ if command -v apt-get >/dev/null 2>&1; then
     sed -i "s|\$cfg\['blowfish_secret'\] = '';|\$cfg['blowfish_secret'] = '${BLOWFISH}';|" /opt/phpmyadmin/config.inc.php
   fi
 
-  # Start MariaDB cleanly
+  # Start MariaDB cleanly & configure root password for Nobab Panel provisioning
   systemctl enable --now mariadb >/dev/null 2>&1 || true
+  MARIA_PASS=$(openssl rand -hex 12)
+  if [ -f "${INSTALL_DIR}/storage/system/mariadb.json" ]; then
+    MARIA_PASS=$(php -r '$c=json_decode(@file_get_contents($argv[1]),true);echo $c["pass"]??"";' "${INSTALL_DIR}/storage/system/mariadb.json" 2>/dev/null || echo "${MARIA_PASS}")
+  fi
+  if [ -n "${MARIA_PASS}" ]; then
+    mariadb -u root -e "CREATE USER IF NOT EXISTS 'nobab_admin'@'127.0.0.1' IDENTIFIED BY '${MARIA_PASS}'; ALTER USER 'nobab_admin'@'127.0.0.1' IDENTIFIED BY '${MARIA_PASS}'; GRANT ALL PRIVILEGES ON *.* TO 'nobab_admin'@'127.0.0.1' WITH GRANT OPTION; FLUSH PRIVILEGES;" 2>/dev/null || true
+    mkdir -p "${INSTALL_DIR}/storage/system"
+    cat >"${INSTALL_DIR}/storage/system/mariadb.json" <<MARIACFG
+{
+  "host": "127.0.0.1",
+  "port": "3306",
+  "user": "nobab_admin",
+  "pass": "${MARIA_PASS}"
+}
+MARIACFG
+    chmod 600 "${INSTALL_DIR}/storage/system/mariadb.json"
+  fi
+
+  # Configure phpMyAdmin 1-click Signon Auto-Login
+  if [ -d "/opt/phpmyadmin" ]; then
+    BLOWFISH=$(openssl rand -hex 16)
+    cat >/opt/phpmyadmin/config.inc.php <<PMACFG
+<?php
+\$cfg['blowfish_secret'] = '${BLOWFISH}';
+\$i = 0;
+\$i++;
+\$cfg['Servers'][\$i]['auth_type'] = 'signon';
+\$cfg['Servers'][\$i]['SignonSession'] = 'NobabPmaSignon';
+\$cfg['Servers'][\$i]['SignonURL'] = '/nobab-signon.php';
+\$cfg['Servers'][\$i]['host'] = '127.0.0.1';
+\$cfg['Servers'][\$i]['port'] = '3306';
+\$cfg['Servers'][\$i]['AllowNoPassword'] = false;
+PMACFG
+    cat >/opt/phpmyadmin/nobab-signon.php <<'PMASSO'
+<?php
+declare(strict_types=1);
+session_name('NobabPmaSignon');
+session_start();
+$token = preg_replace('/[^a-f0-9]/', '', (string)($_GET['token'] ?? ''));
+if ($token !== '') {
+    $file = '/tmp/nobab_pma_sso_' . $token . '.json';
+    if (is_file($file)) {
+        $data = json_decode((string)file_get_contents($file), true);
+        @unlink($file);
+        if (is_array($data) && (int)($data['exp'] ?? 0) >= time() && !empty($data['user'])) {
+            $_SESSION['PMA_single_signon_user'] = (string)$data['user'];
+            $_SESSION['PMA_single_signon_password'] = (string)($data['pass'] ?? '');
+            $_SESSION['PMA_single_signon_host'] = '127.0.0.1';
+            $db = (string)($data['db'] ?? '');
+            header('Location: /index.php' . ($db !== '' ? '?route=/database/structure&db=' . urlencode($db) : ''));
+            exit;
+        }
+    }
+}
+http_response_code(403);
+echo '<!DOCTYPE html><html><body style="font-family:sans-serif;text-align:center;padding:50px"><h3>Session expired</h3><p>Please open phpMyAdmin from your Nobab Panel (cPanel) dashboard.</p></body></html>';
+PMASSO
+  fi
 
   # Install Caddy for automatic Free Let's Encrypt SSL on ports 80/443
   if ! command -v caddy >/dev/null 2>&1; then
