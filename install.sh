@@ -208,14 +208,10 @@ WantedBy=multi-user.target
 EOF
   fi
 
-  # 4. Configure Caddy (Modern Caddyfile without deprecated interval/burst)
+  # 4. Configure Caddy (Modern Caddyfile — auto HTTPS is enabled by default)
   CADDY_OK=0
   if command -v caddy >/dev/null 2>&1; then
     cat >/etc/caddy/Caddyfile <<EOF
-{
-    auto_https on
-}
-
 http://, https:// {
     tls {
         on_demand
