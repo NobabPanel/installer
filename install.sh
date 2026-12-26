@@ -38,8 +38,11 @@ fi
 
 if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
+  export NEEDRESTART_MODE=a
+  export UCF_FORCE_CONFOLD=1
   apt-get update -y >/dev/null 2>&1 || true
-  apt-get install -y -qq curl unzip debian-keyring debian-archive-keyring apt-transport-https \
+  apt-get install -y -qq -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
+    curl unzip debian-keyring debian-archive-keyring apt-transport-https gpg \
     php-cli php-sqlite3 php-mysql php-zip php-mbstring php-xml php-curl php-gd php-bcmath php-intl \
     mariadb-server </dev/null
 
@@ -65,10 +68,10 @@ if command -v apt-get >/dev/null 2>&1; then
   # Install Caddy for automatic Free Let's Encrypt SSL on ports 80/443
   if ! command -v caddy >/dev/null 2>&1; then
     echo "[2/5] Installing Caddy (Automatic Free SSL engine)..."
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg 2>/dev/null || true
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null 2>&1 || true
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' </dev/null | gpg --batch --yes --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg 2>/dev/null || true
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' </dev/null | tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null 2>&1 || true
     apt-get update -y >/dev/null 2>&1 || true
-    apt-get install -y -qq caddy </dev/null || true
+    apt-get install -y -qq -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" caddy </dev/null || true
   fi
 fi
 
