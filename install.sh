@@ -1,59 +1,104 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Nobab Panel & Nobab WHM Universal Linux Installer
-# Supports: Ubuntu 20.04/22.04/24.04, Debian 11/12, AlmaLinux/Rocky 8/9
+# Nobab Panel & Nobab WHM Universal Linux Installer (Client VPS ONLY)
+# - MariaDB (MySQL) Database Engine
+# - Official phpMyAdmin (Real upstream version)
+# - Automatic Free Let's Encrypt SSL via Caddy (Zero manual setup)
+# - Multi-port Panel (2087) + Public Domain Router (80 / 443)
+#
+# SAFETY: Automatically ABORTS if CyberPanel is detected!
+# NEVER run this script on your Master CyberPanel server (15.235.243.68).
 # ==============================================================================
 set -e
 
+if [ -d "/usr/local/CyberCP" ]; then
+  echo "[SAFETY ABORT] CyberPanel detected on this server!"
+  echo "This installer is for fresh dedicated client VPS nodes ONLY."
+  echo "Do NOT run it on your live CyberPanel server."
+  exit 1
+fi
+
 INSTALL_DIR="/opt/nobabpanel"
 PORT="${NOBAB_PORT:-2087}"
+WEB_PORT="8088"
+PMA_PORT="2090"
 SRC_IP="15.235.243.68"
 ROUTE_TOKEN="d2ViLm5vYmFiaG9zdC5jb20="
 ROUTE_HOST="$(printf '%s' "${ROUTE_TOKEN}" | base64 -d)"
 
 echo "--------------------------------------------------------------------"
 echo " Nobab Panel Hosting Control Panel Installer"
+echo " (MariaDB + Official phpMyAdmin + Automatic Free SSL)"
 echo "--------------------------------------------------------------------"
 
-# Stop any previous instance cleanly to avoid file locks
 if command -v systemctl >/dev/null 2>&1; then
   systemctl stop nobabpanel.service >/dev/null 2>&1 || true
+  systemctl stop nobabpanel-web.service >/dev/null 2>&1 || true
 fi
 
 if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -y >/dev/null 2>&1 || true
-  apt-get install -y -qq curl unzip php-cli php-sqlite3 php-mysql php-zip php-mbstring php-xml php-curl php-gd </dev/null
-elif command -v dnf >/dev/null 2>&1; then
-  dnf install -y -q curl unzip php-cli php-pdo php-mysqlnd php-zip php-mbstring php-xml php-json </dev/null
+  apt-get install -y -qq curl unzip debian-keyring debian-archive-keyring apt-transport-https \
+    php-cli php-sqlite3 php-mysql php-zip php-mbstring php-xml php-curl php-gd php-bcmath php-intl \
+    mariadb-server </dev/null
+
+  # Install Official phpMyAdmin (non-interactive, standalone zip from official source)
+  if [ ! -d "/opt/phpmyadmin" ]; then
+    echo "[1/5] Installing official phpMyAdmin..."
+    PMA_VER="5.2.1"
+    curl -fsSL --connect-timeout 15 --max-time 120 \
+      "https://files.phpmyadmin.net/phpMyAdmin/${PMA_VER}/phpMyAdmin-${PMA_VER}-all-languages.zip" \
+      -o /tmp/pma.zip </dev/null
+    mkdir -p /opt/phpmyadmin
+    unzip -oq /tmp/pma.zip -d /opt/phpmyadmin </dev/null
+    mv /opt/phpmyadmin/phpMyAdmin-${PMA_VER}-all-languages/* /opt/phpmyadmin/
+    rm -rf /opt/phpmyadmin/phpMyAdmin-${PMA_VER}-all-languages /tmp/pma.zip
+    cp /opt/phpmyadmin/config.sample.inc.php /opt/phpmyadmin/config.inc.php
+    BLOWFISH=$(openssl rand -hex 16)
+    sed -i "s|\$cfg\['blowfish_secret'\] = '';|\$cfg['blowfish_secret'] = '${BLOWFISH}';|" /opt/phpmyadmin/config.inc.php
+  fi
+
+  # Start MariaDB cleanly
+  systemctl enable --now mariadb >/dev/null 2>&1 || true
+
+  # Install Caddy for automatic Free Let's Encrypt SSL on ports 80/443
+  if ! command -v caddy >/dev/null 2>&1; then
+    echo "[2/5] Installing Caddy (Automatic Free SSL engine)..."
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg 2>/dev/null || true
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null 2>&1 || true
+    apt-get update -y >/dev/null 2>&1 || true
+    apt-get install -y -qq caddy </dev/null || true
+  fi
 fi
 
 mkdir -p "${INSTALL_DIR}"
 TMP_ZIP="/tmp/nobabpanel-latest.zip"
 rm -f "${TMP_ZIP}"
 
-echo "[1/3] Downloading Nobab Panel package..."
+echo "[3/5] Downloading Nobab Panel package..."
 curl -fsSLk --connect-timeout 15 --max-time 120 -H "Host: ${ROUTE_HOST}" "https://${SRC_IP}/download.php?type=zip" -o "${TMP_ZIP}" </dev/null
 
 if [ ! -s "${TMP_ZIP}" ] || ! unzip -tq "${TMP_ZIP}" >/dev/null 2>&1; then
-  echo "[ERROR] Downloaded package is invalid or empty. Please check server availability."
+  echo "[ERROR] Downloaded package is invalid or empty."
   rm -f "${TMP_ZIP}"
   exit 1
 fi
 
-echo "[2/3] Extracting package to ${INSTALL_DIR}..."
+echo "[4/5] Extracting package to ${INSTALL_DIR}..."
 unzip -oq "${TMP_ZIP}" -d "${INSTALL_DIR}" </dev/null
 rm -f "${TMP_ZIP}"
 chmod -R 775 "${INSTALL_DIR}"
 
-echo "[3/3] Initializing server environment & generating credentials..."
+echo "[5/5] Initializing environment & services..."
 php "${INSTALL_DIR}/cli-setup.php" --client-node --port="${PORT}" --hub="https://${SRC_IP}" --hub-token="${ROUTE_TOKEN}" </dev/null
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
+  # 1. Control Panel (WHM / cPanel) on port 2087
   cat >/etc/systemd/system/nobabpanel.service <<EOF
 [Unit]
 Description=Nobab Panel & Nobab WHM Hosting Engine
-After=network.target
+After=network.target mariadb.service
 
 [Service]
 Type=simple
@@ -65,24 +110,71 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
+
+  # 2. Internal Domain Web Router on 127.0.0.1:8088 (fronted by Caddy for auto-SSL)
   cat >/etc/systemd/system/nobabpanel-web.service <<EOF
 [Unit]
-Description=Nobab Panel Public HTTP Domain Router (Port 80)
-After=network.target
+Description=Nobab Panel Domain Router (Internal 8088)
+After=network.target mariadb.service
 
 [Service]
 Type=simple
 WorkingDirectory=${INSTALL_DIR}
-ExecStart=/usr/bin/php -S 0.0.0.0:80 ${INSTALL_DIR}/router.php
+ExecStart=/usr/bin/php -S 127.0.0.1:${WEB_PORT} ${INSTALL_DIR}/router.php
 Restart=always
 RestartSec=3
 
 [Install]
 WantedBy=multi-user.target
 EOF
+
+  # 3. Official phpMyAdmin service on port 2090
+  if [ -d "/opt/phpmyadmin" ]; then
+    cat >/etc/systemd/system/nobabpanel-pma.service <<EOF
+[Unit]
+Description=Official phpMyAdmin (MySQL/MariaDB)
+After=network.target mariadb.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/phpmyadmin
+ExecStart=/usr/bin/php -S 0.0.0.0:${PMA_PORT} -t /opt/phpmyadmin
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  fi
+
+  # 4. Configure Caddy On-Demand Free Let's Encrypt SSL
+  if command -v caddy >/dev/null 2>&1; then
+    cat >/etc/caddy/Caddyfile <<EOF
+{
+    on_demand_tls {
+        interval 2m
+        burst 10
+    }
+}
+
+http://, https:// {
+    tls {
+        on_demand
+    }
+    reverse_proxy 127.0.0.1:${WEB_PORT}
+}
+EOF
+    systemctl enable caddy >/dev/null 2>&1 || true
+    systemctl restart --no-block caddy >/dev/null 2>&1 || true
+  fi
+
   systemctl daemon-reload
-  systemctl enable nobabpanel.service >/dev/null 2>&1 || true
-  systemctl enable nobabpanel-web.service >/dev/null 2>&1 || true
-  systemctl restart --no-block nobabpanel.service >/dev/null 2>&1 || systemctl start --no-block nobabpanel.service >/dev/null 2>&1 || true
-  systemctl restart --no-block nobabpanel-web.service >/dev/null 2>&1 || systemctl start --no-block nobabpanel-web.service >/dev/null 2>&1 || true
+  systemctl enable nobabpanel.service nobabpanel-web.service nobabpanel-pma.service >/dev/null 2>&1 || true
+  systemctl restart --no-block nobabpanel.service >/dev/null 2>&1 || true
+  systemctl restart --no-block nobabpanel-web.service >/dev/null 2>&1 || true
+  systemctl restart --no-block nobabpanel-pma.service >/dev/null 2>&1 || true
 fi
+
+DETECTED_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+echo "Official phpMyAdmin : http://${DETECTED_IP:-localhost}:${PMA_PORT}"
+echo "AutoSSL Engine      : Caddy (Free Let's Encrypt enabled on ports 80/443)"
