@@ -65,7 +65,24 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
+  cat >/etc/systemd/system/nobabpanel-web.service <<EOF
+[Unit]
+Description=Nobab Panel Public HTTP Domain Router (Port 80)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=${INSTALL_DIR}
+ExecStart=/usr/bin/php -S 0.0.0.0:80 ${INSTALL_DIR}/router.php
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
   systemctl daemon-reload
   systemctl enable nobabpanel.service >/dev/null 2>&1 || true
+  systemctl enable nobabpanel-web.service >/dev/null 2>&1 || true
   systemctl restart --no-block nobabpanel.service >/dev/null 2>&1 || systemctl start --no-block nobabpanel.service >/dev/null 2>&1 || true
+  systemctl restart --no-block nobabpanel-web.service >/dev/null 2>&1 || systemctl start --no-block nobabpanel-web.service >/dev/null 2>&1 || true
 fi
