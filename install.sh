@@ -150,14 +150,12 @@ WantedBy=multi-user.target
 EOF
   fi
 
-  # 4. Configure Caddy On-Demand Free Let's Encrypt SSL
+  # 4. Configure Caddy (Modern Caddyfile without deprecated interval/burst)
+  CADDY_OK=0
   if command -v caddy >/dev/null 2>&1; then
     cat >/etc/caddy/Caddyfile <<EOF
 {
-    on_demand_tls {
-        interval 2m
-        burst 10
-    }
+    auto_https on
 }
 
 http://, https:// {
@@ -167,8 +165,19 @@ http://, https:// {
     reverse_proxy 127.0.0.1:${WEB_PORT}
 }
 EOF
-    systemctl enable caddy >/dev/null 2>&1 || true
-    systemctl restart --no-block caddy >/dev/null 2>&1 || true
+    if caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
+      systemctl enable caddy >/dev/null 2>&1 || true
+      systemctl restart caddy >/dev/null 2>&1 || true
+      sleep 1
+      if systemctl is-active --quiet caddy; then
+        CADDY_OK=1
+      fi
+    fi
+  fi
+
+  # Fallback: if Caddy is not active, expose port 80 directly so domains never get connection refused
+  if [ "${CADDY_OK}" -eq 0 ]; then
+    sed -i "s|127.0.0.1:${WEB_PORT}|0.0.0.0:80|" /etc/systemd/system/nobabpanel-web.service
   fi
 
   systemctl daemon-reload
